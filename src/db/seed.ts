@@ -1,6 +1,10 @@
 import { isNotNull, isNull } from "drizzle-orm";
 import {
   absensis,
+  attendance_leaves,
+  attendance_schedules,
+  attendance_settings,
+  attendances,
   db,
   disseminations,
   disseminations_details,
@@ -41,9 +45,43 @@ const roleSeedData = [
 ];
 
 const menuSeedData = [
+  // Root menus
   { name: "Dashboard", path: "/dashboard", permissionPath: null, icon: null, parentName: null },
+  { name: "Disseminations", path: "/disseminations", permissionPath: "/api/disseminations", icon: null, parentName: null },
+  { name: "Attendance Management", path: "/attendance-management", permissionPath: null, icon: null, parentName: null },
   { name: "Master Data", path: "/master-data", permissionPath: null, icon: null, parentName: null },
   { name: "Web Management", path: "/web-management", permissionPath: null, icon: null, parentName: null },
+  // Disseminations children
+  {
+    name: "Dissemination Details",
+    path: "/disseminations/details",
+    permissionPath: "/api/dissemination-details",
+    icon: null,
+    parentName: "Disseminations",
+  },
+  // Attendance Management children
+  {
+    name: "Attendance",
+    path: "/attendance",
+    permissionPath: "/api/attendances",
+    icon: null,
+    parentName: "Attendance Management",
+  },
+  {
+    name: "Settings",
+    path: "/attendance/settings",
+    permissionPath: "/api/attendance-settings",
+    icon: null,
+    parentName: "Attendance Management",
+  },
+  {
+    name: "Schedule",
+    path: "/attendance/schedules",
+    permissionPath: "/api/attendance-schedules",
+    icon: null,
+    parentName: "Attendance Management",
+  },
+  // Master Data children
   {
     name: "Grade",
     path: "/master-data/grades",
@@ -72,6 +110,7 @@ const menuSeedData = [
     icon: null,
     parentName: "Master Data",
   },
+  // Web Management children
   {
     name: "Menu",
     path: "/web-management/menus",
@@ -89,6 +128,10 @@ const menuSeedData = [
 ];
 
 async function clearAllTables() {
+  await db.delete(attendance_leaves);
+  await db.delete(attendances);
+  await db.delete(attendance_schedules);
+  await db.delete(attendance_settings);
   await db.delete(absensis);
   await db.delete(disseminations_details);
   await db.delete(disseminations);
@@ -108,13 +151,27 @@ async function seed() {
     await clearAllTables();
 
     console.log("Seeding positions...");
-    const insertedPositions = await db.insert(positions).values(positionSeedData).$returningId();
+    const insertedPositions = await db
+      .insert(positions)
+      .values(positionSeedData)
+      .returning({ id: positions.id });
 
     console.log("Seeding grades...");
-    const insertedGrades = await db.insert(grades).values(gradeSeedData).$returningId();
+    const insertedGrades = await db
+      .insert(grades)
+      .values(gradeSeedData)
+      .returning({ id: grades.id });
 
     console.log("Seeding roles...");
-    const insertedRoles = await db.insert(roles).values(roleSeedData).$returningId();
+    const insertedRoles = await db
+      .insert(roles)
+      .values(roleSeedData)
+      .returning({ id: roles.id });
+
+    const roleIdByCode = new Map<string, number>();
+    roleSeedData.forEach((role, index) => {
+      roleIdByCode.set(role.code, insertedRoles[index].id);
+    });
 
     console.log("Seeding users...");
     await db.insert(users).values([
@@ -126,7 +183,7 @@ async function seed() {
         grade_id: insertedGrades[0].id,
         position_id: insertedPositions[3].id,
         signature_image: null,
-        role_id: insertedRoles[0].id,
+        role_id: roleIdByCode.get("ADMIN")!,
       },
       {
         email: "operator@diseminasi.com",
@@ -136,7 +193,7 @@ async function seed() {
         grade_id: insertedGrades[4].id,
         position_id: insertedPositions[5].id,
         signature_image: null,
-        role_id: insertedRoles[1].id,
+        role_id: roleIdByCode.get("OPERATOR")!,
       },
     ]);
 
@@ -153,11 +210,13 @@ async function seed() {
           parent_id: null,
         })),
       )
-      .$returningId();
+      .returning({ id: menus.id });
 
+    const menuIdByPath = new Map<string, number>();
     const parentMenuIdByName = new Map<string, number>();
     parentMenus.forEach((menu, index) => {
       parentMenuIdByName.set(menu.name, insertedParentMenus[index].id);
+      menuIdByPath.set(menu.path, insertedParentMenus[index].id);
     });
 
     console.log("Seeding child menus...");
@@ -173,14 +232,22 @@ async function seed() {
           parent_id: parentMenuIdByName.get(menu.parentName as string) ?? null,
         })),
       )
-      .$returningId();
+      .returning({ id: menus.id });
+
+    childMenus.forEach((menu, index) => {
+      menuIdByPath.set(menu.path, insertedChildMenus[index].id);
+    });
 
     const allInsertedMenuIds = [...insertedParentMenus, ...insertedChildMenus].map((menu) => menu.id);
+    const adminRoleId = roleIdByCode.get("ADMIN")!;
+    const operatorRoleId = roleIdByCode.get("OPERATOR")!;
+    const userRoleId = roleIdByCode.get("USER")!;
 
     console.log("Seeding role permissions...");
-    await db.insert(role_permissions).values(
-      allInsertedMenuIds.map((menuId) => ({
-        role_id: insertedRoles[0].id,
+    await db.insert(role_permissions).values([
+      // ADMIN: full access to all menus
+      ...allInsertedMenuIds.map((menuId) => ({
+        role_id: adminRoleId,
         menu_id: menuId,
         can_read: true,
         can_create: true,
@@ -188,7 +255,55 @@ async function seed() {
         can_delete: true,
         can_report: true,
       })),
-    );
+      // OPERATOR: Dashboard, Attendance Management (read), Disseminations/Details/Attendance (read/create/update/report)
+      ...["/dashboard", "/attendance-management"].map((path) => ({
+        role_id: operatorRoleId,
+        menu_id: menuIdByPath.get(path)!,
+        can_read: true,
+        can_create: false,
+        can_update: false,
+        can_delete: false,
+        can_report: false,
+      })),
+      ...["/disseminations", "/disseminations/details", "/attendance"].map((path) => ({
+        role_id: operatorRoleId,
+        menu_id: menuIdByPath.get(path)!,
+        can_read: true,
+        can_create: true,
+        can_update: true,
+        can_delete: false,
+        can_report: true,
+      })),
+      // USER: Dashboard, Attendance Management (read), Attendance (read/create/update)
+      ...["/dashboard", "/attendance-management"].map((path) => ({
+        role_id: userRoleId,
+        menu_id: menuIdByPath.get(path)!,
+        can_read: true,
+        can_create: false,
+        can_update: false,
+        can_delete: false,
+        can_report: false,
+      })),
+      {
+        role_id: userRoleId,
+        menu_id: menuIdByPath.get("/attendance")!,
+        can_read: true,
+        can_create: true,
+        can_update: true,
+        can_delete: false,
+        can_report: false,
+      },
+    ]);
+
+    console.log("Seeding default attendance settings...");
+    await db.insert(attendance_settings).values({
+      location_name: "Basecamp",
+      latitude: -5.147665,
+      longitude: 119.432732,
+      radius_meters: 100,
+      check_in_deadline: "21:00",
+      check_out_deadline: "17:00",
+    });
 
     console.log("Database seeded successfully!");
     process.exit(0);
