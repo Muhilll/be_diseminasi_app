@@ -1,6 +1,10 @@
 import { isNotNull, isNull } from "drizzle-orm";
 import {
   absensis,
+  attendance_leaves,
+  attendance_schedules,
+  attendance_settings,
+  attendances,
   db,
   disseminations,
   disseminations_details,
@@ -89,6 +93,10 @@ const menuSeedData = [
 ];
 
 async function clearAllTables() {
+  await db.delete(attendance_leaves);
+  await db.delete(attendances);
+  await db.delete(attendance_schedules);
+  await db.delete(attendance_settings);
   await db.delete(absensis);
   await db.delete(disseminations_details);
   await db.delete(disseminations);
@@ -108,13 +116,22 @@ async function seed() {
     await clearAllTables();
 
     console.log("Seeding positions...");
-    const insertedPositions = await db.insert(positions).values(positionSeedData).$returningId();
+    const insertedPositions = await db
+      .insert(positions)
+      .values(positionSeedData)
+      .returning({ id: positions.id });
 
     console.log("Seeding grades...");
-    const insertedGrades = await db.insert(grades).values(gradeSeedData).$returningId();
+    const insertedGrades = await db
+      .insert(grades)
+      .values(gradeSeedData)
+      .returning({ id: grades.id });
 
     console.log("Seeding roles...");
-    const insertedRoles = await db.insert(roles).values(roleSeedData).$returningId();
+    const insertedRoles = await db
+      .insert(roles)
+      .values(roleSeedData)
+      .returning({ id: roles.id });
 
     console.log("Seeding users...");
     await db.insert(users).values([
@@ -153,7 +170,7 @@ async function seed() {
           parent_id: null,
         })),
       )
-      .$returningId();
+      .returning({ id: menus.id });
 
     const parentMenuIdByName = new Map<string, number>();
     parentMenus.forEach((menu, index) => {
@@ -173,7 +190,7 @@ async function seed() {
           parent_id: parentMenuIdByName.get(menu.parentName as string) ?? null,
         })),
       )
-      .$returningId();
+      .returning({ id: menus.id });
 
     const allInsertedMenuIds = [...insertedParentMenus, ...insertedChildMenus].map((menu) => menu.id);
 

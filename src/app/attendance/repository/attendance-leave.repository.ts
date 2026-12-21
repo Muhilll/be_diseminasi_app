@@ -1,5 +1,5 @@
 import { and, desc, eq } from "drizzle-orm";
-import { alias } from "drizzle-orm/mysql-core";
+import { alias } from "drizzle-orm/pg-core";
 import { attendance_leaves, attendances, db, users } from "../../../db";
 
 const reviewerUsers = alias(users, "reviewer_users");
